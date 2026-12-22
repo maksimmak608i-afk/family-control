@@ -1,8 +1,8 @@
 <?php
 return [
     'db_host' => 'localhost',
-    'db_name' => 'CHANGE_ME',
-    'db_user' => 'CHANGE_ME',
-    'db_password' => 'CHANGE_ME',
+    'db_name' => 'wh35837_ffftg',
+    'db_user' => 'wh35837_ffftg',
+    'db_password' => '',
     'pairing_pepper' => '',
 ];

@@ -1,8 +1,16 @@
 <?php
 declare(strict_types=1);
 
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
+
+function requestId(): string
+{
+    return bin2hex(random_bytes(8));
+}
 
 function reply(int $status, array $body): never
 {
@@ -10,6 +18,54 @@ function reply(int $status, array $body): never
     echo json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     exit;
 }
+
+$requestId = requestId();
+
+set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
+    if (!(error_reporting() & $severity)) {
+        return false;
+    }
+    throw new ErrorException($message, 0, $severity, $file, $line);
+});
+
+set_exception_handler(static function (Throwable $error) use ($requestId): void {
+    error_log(sprintf(
+        '[Family Control relay %s] Unhandled %s: %s in %s:%d',
+        $requestId,
+        get_class($error),
+        $error->getMessage(),
+        $error->getFile(),
+        $error->getLine()
+    ));
+    reply(500, [
+        'error' => 'Internal relay error',
+        'requestId' => $requestId,
+        'hint' => 'Check the PHP error log using this request ID.',
+    ]);
+});
+
+register_shutdown_function(static function () use ($requestId): void {
+    $error = error_get_last();
+    if ($error === null || !in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        return;
+    }
+    error_log(sprintf(
+        '[Family Control relay %s] Fatal error: %s in %s:%d',
+        $requestId,
+        $error['message'],
+        $error['file'],
+        $error['line']
+    ));
+    if (!headers_sent()) {
+        http_response_code(500);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode([
+            'error' => 'Fatal relay error',
+            'requestId' => $requestId,
+            'hint' => 'Check the PHP error log using this request ID.',
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+});
 
 function requiredString(array $body, string $key, int $maxLength = 256): string
 {
@@ -71,11 +127,43 @@ if (!in_array($_SERVER['REQUEST_METHOD'], ['GET', 'POST'], true)) {
 
 $configPath = __DIR__ . '/config.php';
 if (!is_file($configPath)) {
-    reply(503, ['error' => 'Relay is not configured']);
+    reply(503, [
+        'error' => 'Relay is not configured',
+        'requestId' => $requestId,
+        'hint' => 'Create config.php from config.example.php on the hosting account.',
+    ]);
 }
 $config = require $configPath;
-if (!is_array($config) || strlen((string)($config['pairing_pepper'] ?? '')) < 32) {
-    reply(503, ['error' => 'Relay is not configured']);
+if (!is_array($config)) {
+    reply(503, [
+        'error' => 'Invalid relay configuration',
+        'requestId' => $requestId,
+        'hint' => 'config.php must return a PHP array.',
+    ]);
+}
+$requiredConfig = ['db_host', 'db_name', 'db_user', 'db_password', 'pairing_pepper'];
+foreach ($requiredConfig as $key) {
+    if (!isset($config[$key]) || !is_string($config[$key]) || $config[$key] === '') {
+        reply(503, [
+            'error' => 'Incomplete relay configuration',
+            'requestId' => $requestId,
+            'missingField' => $key,
+        ]);
+    }
+}
+if (strlen($config['pairing_pepper']) < 32) {
+    reply(503, [
+        'error' => 'Invalid relay configuration',
+        'requestId' => $requestId,
+        'hint' => 'pairing_pepper must contain at least 32 characters.',
+    ]);
+}
+if (!extension_loaded('pdo_mysql')) {
+    reply(503, [
+        'error' => 'MySQL driver is unavailable',
+        'requestId' => $requestId,
+        'hint' => 'Enable the PHP PDO MySQL (pdo_mysql) extension in hosting settings.',
+    ]);
 }
 
 try {
@@ -103,11 +191,33 @@ try {
         }
     }
 } catch (PDOException $error) {
-    error_log('Family Control relay database initialization failed: ' . $error->getCode());
-    reply(503, ['error' => 'Relay database unavailable']);
+    $driverCode = (string)($error->errorInfo[1] ?? $error->getCode());
+    error_log(sprintf(
+        '[Family Control relay %s] Database initialization failed (SQLSTATE %s, driver code %s): %s',
+        $requestId,
+        $error->getCode(),
+        $driverCode,
+        $error->getMessage()
+    ));
+    $hint = match ($driverCode) {
+        '1044', '1045' => 'Check the database username, password, and assigned privileges.',
+        '1049' => 'Check that the configured database exists and the name is correct.',
+        '2002', '2003' => 'Check the database host value supplied by the hosting provider.',
+        default => 'Check database credentials, CREATE TABLE privileges, and the PHP error log.',
+    };
+    reply(503, [
+        'error' => 'Database initialization failed',
+        'requestId' => $requestId,
+        'driverCode' => $driverCode,
+        'hint' => $hint,
+    ]);
 } catch (RuntimeException $error) {
-    error_log('Family Control relay schema initialization failed');
-    reply(503, ['error' => 'Relay schema unavailable']);
+    error_log(sprintf('[Family Control relay %s] Schema initialization failed: %s', $requestId, $error->getMessage()));
+    reply(503, [
+        'error' => 'Relay schema unavailable',
+        'requestId' => $requestId,
+        'hint' => 'Ensure schema.sql exists beside api.php and is readable by PHP.',
+    ]);
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
