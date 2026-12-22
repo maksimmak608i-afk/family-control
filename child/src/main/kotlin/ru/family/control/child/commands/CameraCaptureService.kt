@@ -9,7 +9,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.os.IBinder
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -55,8 +54,9 @@ class CameraCaptureService : LifecycleService() {
     }
 
     private fun capturePhoto(commandId: String) {
-        ProcessCameraProvider.getInstance(this).addListener({
-            val provider = ProcessCameraProvider.getInstance(this).get()
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
+        cameraProviderFuture.addListener({
+            val provider = cameraProviderFuture.get()
             val capture = ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .build()
@@ -167,9 +167,6 @@ class CameraCaptureService : LifecycleService() {
     override fun onDestroy() {
         super.onDestroy()
     }
-
-    override fun onBind(intent: Intent?): IBinder? =
-        super.onBind(intent)
 
     companion object {
         const val EXTRA_COMMAND_ID = "command_id"
