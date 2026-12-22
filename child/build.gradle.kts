@@ -48,7 +48,9 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.3.4")
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
-    implementation("com.google.guava:listenablefuture:1.0")
+    implementation("com.google.guava:listenablefuture:1.0") {
+        version { strictly("1.0") }
+    }
 
     implementation(platform("androidx.compose:compose-bom:2024.06.00"))
     implementation("androidx.activity:activity-compose:1.9.0")
